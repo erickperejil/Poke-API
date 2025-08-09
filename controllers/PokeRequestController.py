@@ -27,11 +27,11 @@ async def select_pokemon_request( id: int ):
 
 async def update_pokemon_request( pokemon_request: PokemonRequest) -> dict:
     try:
-        query = " exec pokequeue.update_poke_request ?, ?, ? "
+        query = " exec pokequeue.update_poke_request ?, ?, ?, ? "
         if not pokemon_request.url:
             pokemon_request.url = "";
 
-        params = ( pokemon_request.id, pokemon_request.status, pokemon_request.url  )
+        params = ( pokemon_request.id, pokemon_request.status, pokemon_request.url , pokemon_request.sample_size )
         result = await execute_query_json( query , params, True )
         result_dict = json.loads(result)
         return result_dict
@@ -42,18 +42,44 @@ async def update_pokemon_request( pokemon_request: PokemonRequest) -> dict:
 
 async def insert_pokemon_request( pokemon_request: PokemonRequest) -> dict:
     try:
-        query = " exec pokequeue.create_poke_request ? "
-        params = ( pokemon_request.pokemon_type,  )
+        #No deberia ejecutarse esto desde la cola?
+        query = " exec pokequeue.create_poke_request ?, ? "
+        params = ( pokemon_request.pokemon_type, pokemon_request.sample_size )
         result = await execute_query_json( query , params, True )
         result_dict = json.loads(result)
 
+        logger.info(f"Insert request result: {result_dict}")
         await AQueue().insert_message_on_queue( result )
+        logger.info(f"Inserteeed request result: {result_dict}")
 
         return result_dict
     except Exception as e:
         logger.error( f"Error inserting report reques {e}" )
         raise HTTPException( status_code=500 , detail="Internal Server Error" )
 
+async def delete_pokemon_request( id: int ) -> dict:
+    try:
+        query = " exec pokequeue.delete_poke_request ? "
+        params = (id,)
+        result = await execute_query_json( query , params, True )
+        result_dict = json.loads(result)
+
+        if not result_dict:
+            logger.info(f"No se encontró registro con id {id}")
+            return {"message": "No record found with the given id."} 
+    
+        delete_message = [{"id": item["id"], "url": item["url"]} for item in result_dict]
+        logger.info(f"Delete request message: {delete_message}")
+        payload = json.dumps(delete_message)    
+        logger.info(f"Delete request message sendiiing: {payload}")
+
+        logger.info(f"Insert request result: {result_dict}")
+        await AQueue().insert_message_on_queue( payload )
+        logger.info(f"Inserteeed request result: {result_dict}")
+        return result_dict
+    except Exception as e:
+        logger.error( f"Error deleting report request {e}" )
+        raise HTTPException( status_code=500 , detail="Internal Server Error" )
 
 async def get_all_request() -> dict:
     query = """
@@ -65,7 +91,7 @@ async def get_all_request() -> dict:
             , r.created 
             , r.updated
         from pokequeue.requests r 
-        inner join pokequeue.status s 
+        inner join pokequeue.statuses s 
         on r.id_status = s.id 
     """
     result = await execute_query_json( query  )
